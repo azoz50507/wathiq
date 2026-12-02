@@ -178,7 +178,7 @@ EDGE_LATIN_TAIL = re.compile(r"(?<=[؀-ۿ\)])[A-Za-z0-9 .,&'’\-]*[A-Za-z][A-Za
 
 def clean(s: str) -> str:
     s = s.replace("ـ", "").translate(FARSI)  # tatweel; Farsi-keyboard letters
-    s = SPACES.sub(" ", s).strip(" -|،,")
+    s = SPACES.sub(" ", s).strip(" -|،,\\/.*_")
     return s
 
 
@@ -224,7 +224,8 @@ def name_ar(tags) -> str | None:
 def name_en(tags) -> str | None:
     for k in ("name:en", "brand:en", "name", "brand"):
         v = tags.get(k)
-        if v and LATIN.search(v) and not AR.search(v):
+        # skip machine transliterations such as «MustashfaalAmirMuhammadBin`Abdal`Aziz»
+        if v and LATIN.search(v) and not AR.search(v) and "`" not in v and not re.search(r"[A-Za-z]{19,}", v):
             return clean(v)
     return None
 
@@ -603,11 +604,14 @@ OV_NAME_FITS = {
     "kindergarten": r"روضة|روضات|حضان|رياض الأطفال|رياض اطفال|nursery|kindergarten|\bkg\b|day ?care|montessori|pre-?school",
     "park": r"حديقة|حديقه|منتز|متنز|ممشى|ممشي|park|garden|walk",
     "hospital": r"مستشفى|مستشفي|مدينة الملك|مدينة الأمير|المدينة الطبية|مدينة طبية|hospital|medical city|عياد|مستوصف|مجمع|مركز|طبي|صحي|clinic|polyclinic|dental|أسنان",
+    "supermarket": r"سوبر|هايبر|ماركت|market|mart\b|hyper|أسواق|اسواق|تموينات|"
+                   r"الدانوب|danube|التميمي|tamimi|بنده|panda|العثيم|othaim|كارفور|carrefour|لولو|lulu|نستو|nesto|المزرعة|farm|بن داود|dawood|السدحان|مانويل|manuel|الراية|raya|سبار|spar",
     "clinic": r"عياد|مستوصف|مجمع|مركز|طبي|صحي|أسنان|اسنان|clinic|polyclinic|medical|dental|health",
 }
 OV_NAME_FITS = {k: re.compile(v, re.I) for k, v in OV_NAME_FITS.items()}
 
 SCHOOL_WORD = re.compile(r"مدرس|مدارس|ابتدائ|متوسط|ثانوي|روضة|روضات|رياض الأطفال|حضان|أكاديمي|اكاديمي|معهد|school|schule|école|ecole|academy|nursery|kindergarten|\bkg\b|day ?care|montessori", re.I)
+FUEL_BRAND = re.compile(r"الدريس|aldrees|ساسكو|sasco|محطة|محطه|بترومين|petromin|\bnaft\b|نفط", re.I)
 PART_OF = re.compile(r"^\s*(بوابة|بوابه|مبنى|مبني|موقف|مواقف|مدخل|برج|gate|building|parking|entrance)\b", re.I)
 GENERIC_AR = {"مستشفى", "مستشفي", "صيدلية", "صيدليه", "مدرسة", "مدرسه", "مخبز", "بقالة", "بقاله", "حديقة", "حديقه", "روضة", "عيادة", "بنك", "صراف", "محطة", "محطة وقود"}
 VET = re.compile(r"بيطر|veterinar|\bvet\b|animal|حيوان|pet ?(clinic|care|hospital)", re.I)
@@ -658,6 +662,8 @@ def keep_poi(p: dict, rules: dict) -> bool:
             return True
         # «Montblanc - Solitaire mall» is a shop inside a mall: real malls are big buildings
         return area >= 12000 or (area >= 4000 and bool(MALL_NAME.search(text)))
+    if cat in ("grocery", "supermarket") and FUEL_BRAND.search(" ".join(filter(None, [ar, p["en"], tags.get("brand"), p.get("named")]))):
+        return False   # the shop of a fuel station is not where you do the weekly shopping
     if cat == "grocery":
         if SUPER_CHAIN.search(" ".join(filter(None, [ar, p["en"], tags.get("brand")]))):
             p["cat"] = "supermarket"
