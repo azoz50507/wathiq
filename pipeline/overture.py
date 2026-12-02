@@ -74,19 +74,25 @@ def main() -> None:
     rel = latest_release(con)
     src = f"s3://overturemaps-us-west-2/release/{rel}/theme=places/type=place/*"
     cols = {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{src}') LIMIT 0").fetchall()}
-    cat_expr = []
+    # Classify on the PRIMARY category (and its parents) only: alternates are noisy
+    # (an ATM listing «pharmacy» as an alternate would otherwise become a pharmacy).
+    cat_expr, alt_expr = [], []
     if "taxonomy" in cols:
-        cat_expr.append("list_concat(taxonomy.hierarchy, coalesce(taxonomy.alternates, []))")
+        cat_expr.append("coalesce(taxonomy.hierarchy, [taxonomy.primary])")
+        alt_expr.append("coalesce(taxonomy.alternates, [])")
     if "categories" in cols:
-        cat_expr.append("list_concat([categories.primary], coalesce(categories.alternate, []))")
+        cat_expr.append("[categories.primary]")
+        alt_expr.append("coalesce(categories.alternate, [])")
     if "basic_category" in cols:
         cat_expr.append("[basic_category]")
     cats_sql = " , ".join(cat_expr) if cat_expr else "[]"
+    alts_sql = " , ".join(alt_expr) if alt_expr else "[]"
+    ds_sql = "list_transform(sources, s -> s.dataset)" if "sources" in cols else "[]"
     status = "AND coalesce(operating_status, 'open') = 'open'" if "operating_status" in cols else ""
     q = f"""
       SELECT id, names.primary AS name, names.common AS common, brand.names.primary AS brand, confidence,
              (bbox.ymin + bbox.ymax) / 2 AS lat, (bbox.xmin + bbox.xmax) / 2 AS lng,
-             flatten([{cats_sql}]) AS cats
+             flatten([{cats_sql}]) AS cats, flatten([{alts_sql}]) AS alts, {ds_sql} AS ds
       FROM read_parquet('{src}', hive_partitioning = 1)
       WHERE bbox.xmin BETWEEN {x0} AND {x1} AND bbox.ymin BETWEEN {y0} AND {y1}
         AND coalesce(confidence, 0) >= {args.min_confidence} {status}
@@ -94,7 +100,7 @@ def main() -> None:
     rows = con.execute(q).fetchall()
     out = []
     commercial = []
-    for (pid, name, common, brand, conf, lat, lng, cats) in rows:
+    for (pid, name, common, brand, conf, lat, lng, cats, alts, ds) in rows:
         tokens = {c for c in (cats or []) if c}
         cat = classify(tokens)
         ar = None
@@ -116,12 +122,18 @@ def main() -> None:
         if cat not in ("mosque", "school", "kindergarten", "park", "hospital"):
             commercial.append([round(lat, 6), round(lng, 6)])
         out.append({"id": f"o{pid[:16]}", "cat": cat, "ar": ar, "en": en, "brand": brand, "lat": round(lat, 6), "lng": round(lng, 6),
-                    "conf": round(conf or 0, 2)})
+                    "conf": round(conf or 0, 2), "prim": sorted(tokens)[:4], "ds": sorted(set(ds or []))})
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump({"release": rel, "places": out, "commercial": commercial}, f, ensure_ascii=False)
     by = {}
     for p in out:
         by[p["cat"]] = by.get(p["cat"], 0) + 1
+    # confidence profile per category (to tune thresholds)
+    for c in sorted(by):
+        cs = sorted(p["conf"] for p in out if p["cat"] == c)
+        q = lambda f: cs[min(len(cs) - 1, int(f * len(cs)))]
+        multi = sum(1 for p in out if p["cat"] == c and len(p["ds"]) > 1)
+        print(f"  {c:13} n={len(cs):4}  conf p10={q(.1):.2f} p50={q(.5):.2f} p90={q(.9):.2f}  multi-source={multi}", file=sys.stderr)
     print(f"overture {rel}: {len(rows):,} places in bbox → {len(out):,} useful, {len(commercial):,} commercial points "
           f"({time.time() - t0:.0f}s) {json.dumps(by)}", file=sys.stderr)
 

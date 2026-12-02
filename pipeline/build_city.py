@@ -26,7 +26,7 @@ import os
 import re
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 import osmium
@@ -171,8 +171,13 @@ LATIN = re.compile(r"[A-Za-z]")
 SPACES = re.compile(r"\s+")
 
 
+FARSI = str.maketrans({"پ": "ب", "چ": "ج", "ژ": "ز", "گ": "ك", "ک": "ك", "ی": "ي", "ى": "ى"})
+EDGE_LATIN_HEAD = re.compile(r"^[A-Za-z0-9 .,&'’\-]*[A-Za-z][A-Za-z0-9 .,&'’\-]*(?=[؀-ۿ])")
+EDGE_LATIN_TAIL = re.compile(r"(?<=[؀-ۿ\)])[A-Za-z0-9 .,&'’\-]*[A-Za-z][A-Za-z0-9 .,&'’\-]*$")
+
+
 def clean(s: str) -> str:
-    s = s.replace("ـ", "")  # tatweel
+    s = s.replace("ـ", "").translate(FARSI)  # tatweel; Farsi-keyboard letters
     s = SPACES.sub(" ", s).strip(" -|،,")
     return s
 
@@ -187,7 +192,8 @@ def arabic_part(s: str) -> str | None:
             ar = [p for p in parts if AR.search(p) and not LATIN.search(p)]
             if ar:
                 return clean(ar[0])
-    return clean(s)
+    s = EDGE_LATIN_TAIL.sub("", EDGE_LATIN_HEAD.sub("", s.strip()))
+    return clean(s) or None
 
 
 def load_json(name: str, default):
@@ -533,7 +539,7 @@ def build_graph(ways: list[dict], use: dict[int, int], major_only: bool):
     return verts, edges
 
 
-def encode_graph(verts: dict[int, tuple[float, float]], edges: list, with_names: bool) -> dict:
+def encode_graph(verts: dict[int, tuple[float, float]], edges: list, with_names: bool, en_of: dict | None = None) -> dict:
     """Compact JSON: vertex ids + coordinates delta-encoded, edges as flat int arrays."""
     ids = sorted({e[0] for e in edges} | {e[1] for e in edges})
     index = {v: i for i, v in enumerate(ids)}
@@ -547,7 +553,8 @@ def encode_graph(verts: dict[int, tuple[float, float]], edges: list, with_names:
         if with_names and name:
             ni = name_ix.setdefault(name, len(names))
             if ni == len(names):
-                names.append(name)
+                # "عربي\tEnglish" when the road has an English name (for the English copy)
+                names.append(f"{name}\t{en_of[name]}" if en_of and name in en_of else name)
         flat.extend((index[a], index[b], max(1, round(L * 10)), cls, flags, ni))
     return {"ids": delta(ids), "lat": delta(lat), "lng": delta(lng), "e": flat, "names": names}
 
@@ -583,8 +590,11 @@ def notability(p: dict) -> float:
     return round(s, 3)
 
 
+SCHOOL_WORD = re.compile(r"مدرس|مدارس|ابتدائ|متوسط|ثانوي|روضة|رياض الأطفال|حضان|أكاديمي|اكاديمي|معهد|school|academy|nursery|kindergarten|kg", re.I)
 HOSPITAL_NAME = re.compile(r"مستشفى|المستشفى|مدينة الملك|مدينة الأمير|المدينة الطبية|hospital|medical city", re.I)
 NOT_HOSPITAL = re.compile(r"عياد|مجمع|مستوصف|مركز صحي|أسنان|clinic|polyclinic|dental|pharmacy|صيدلي", re.I)
+SUPER_CHAIN = re.compile(r"الدانوب|danube|التميمي|tamimi|بنده|هايبر بنده|panda|كارفور|carrefour|لولو|lulu|العثيم(?! ?(اكسبرس|إكسبرس|express))|othaim(?! ?express)|"
+                         r"نستو|nesto|أسواق المزرعة|اسواق المزرعة|farm superstore|بن داود|bin ?dawood|مانويل|manuel|الراية|al ?raya|السدحان|sadhan", re.I)
 HYPER_NAME = re.compile(r"هايبر|سوبر ?ماركت|ماركت|أسواق|hyper|market|supermarket|panda|carrefour|lulu|danube|othaim|tamimi", re.I)
 MALL_NAME = re.compile(r"مول|مجمع|سنتر|بلازا|غاليري|جاليري|بارك|mall|center|centre|plaza|gallery|park|avenue|front|walk", re.I)
 
@@ -608,14 +618,24 @@ def keep_poi(p: dict, rules: dict) -> bool:
             return True
         # «Montblanc - Solitaire mall» is a shop inside a mall: real malls are big buildings
         return area >= 12000 or (area >= 4000 and bool(MALL_NAME.search(text)))
+    if cat == "grocery":
+        if SUPER_CHAIN.search(" ".join(filter(None, [ar, p["en"], tags.get("brand")]))):
+            p["cat"] = "supermarket"
+        return True
     if cat == "university":
         return area >= 20000 or bool(tags.get("wikidata"))
     if cat == "park":
         return area >= 1500 or bool(ar)
+    named = bool(ar or p["en"] or p.get("named"))
     if cat in ("school", "kindergarten"):
-        return bool(ar or p["en"])
+        if p.get("src") == "ov":
+            # Overture schools come partly from social-media pages: demand a school word and good confidence
+            text = " ".join(filter(None, [ar, p.get("named")]))
+            if not SCHOOL_WORD.search(text) or p.get("conf", 0) < 0.8:
+                return False
+        return named
     if cat in ("supermarket", "pharmacy", "clinic", "bakery", "bank"):
-        return bool(ar or p["en"])
+        return named
     return True
 
 
@@ -660,8 +680,11 @@ def build(pbf: str, out: str, cfg: dict, osm_date: str | None = None, overture: 
                     if k and k.strip().lower() in BRANDS:
                         ar = BRANDS[k.strip().lower()]
                         break
-            city.pois.append({"id": q["id"], "cat": q["cat"], "ar": ar, "en": q.get("en"), "lat": q["lat"], "lng": q["lng"], "area": 0.0,
-                              "tags": {"brand": q.get("brand")} if q.get("brand") else {}, "src": "ov"})
+            brand = q.get("brand")
+            en = brand if brand and brand.strip().lower() in BRANDS else None
+            city.pois.append({"id": q["id"], "cat": q["cat"], "ar": ar, "en": en, "lat": q["lat"], "lng": q["lng"], "area": 0.0,
+                              "tags": {"brand": brand} if brand else {}, "src": "ov", "conf": q.get("conf", 0),
+                              "named": q.get("en") or q.get("ar")})
         city.commercial.extend((la, ln) for la, ln in ov.get("commercial", []) if city.inside(la, ln))
         print(f"overture {ov_release}: +{len(city.pois) - n0:,} places, +{len(ov.get('commercial', [])):,} commercial points", file=sys.stderr)
     cell = cfg["cell"]
@@ -669,6 +692,12 @@ def build(pbf: str, out: str, cfg: dict, osm_date: str | None = None, overture: 
     proj = city.proj
     os.makedirs(os.path.join(out, "g"), exist_ok=True)
     os.makedirs(os.path.join(out, "m"), exist_ok=True)
+
+    road_rename = rules.get("roads", {})
+    if road_rename:
+        for w in city.ways + city.draw_ways:
+            if w.get("ar") in road_rename:
+                w["ar"] = road_rename[w["ar"]]
 
     # ---- routing graphs
     t0 = time.time()
@@ -684,7 +713,13 @@ def build(pbf: str, out: str, cfg: dict, osm_date: str | None = None, overture: 
         data = encode_graph(lv, edges, with_names=False)
         write_json(os.path.join(out, "g", f"{cx}_{cy}.json"), data)
         graph_cells.append([cx, cy])
-    write_json(os.path.join(out, "major.json"), encode_graph(mv, me, with_names=True))
+    # one English name per Arabic road name (the most common spelling across its ways)
+    en_votes: dict[str, Counter] = defaultdict(Counter)
+    for w in city.ways:
+        if w["ar"] and w["en"]:
+            en_votes[w["ar"]][w["en"].replace("\t", " ")] += 1
+    en_of = {ar: c.most_common(1)[0][0] for ar, c in en_votes.items()}
+    write_json(os.path.join(out, "major.json"), encode_graph(mv, me, with_names=True, en_of=en_of))
 
     # vertex indexes for snapping
     drive_v, walk_v = Grid(0.002), Grid(0.002)

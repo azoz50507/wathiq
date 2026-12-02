@@ -54,6 +54,8 @@ jobs:
           echo "OpenStreetMap data: $OSM_DATE"
           python3 pipeline/build_city.py riyadh.osm.pbf out/geo/riyadh --city riyadh --osm-date "$OSM_DATE" --overture overture-riyadh.json
           du -sh out/geo/riyadh
+          # keep the Overture extract beside the data (not served by the site) for quality reviews
+          if [ -f overture-riyadh.json ]; then mkdir -p out/src && cp overture-riyadh.json out/src/; fi
 
       - name: Publish to the data branch
         run: |
@@ -70,6 +72,6 @@ jobs:
     needs: build
     uses: ./.github/workflows/site.yml
     permissions:
-      contents: read
+      contents: write
       pages: write
       id-token: write

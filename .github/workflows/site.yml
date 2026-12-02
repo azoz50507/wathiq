@@ -1,5 +1,7 @@
 # نشر تطبيق واثق على GitHub Pages: النسخة الجاهزة (app/) + آخر بيانات خريطة (فرع data).
-# مرة وحدة فقط: Settings → Pages → Source: GitHub Actions
+# يُنشر بطريقتين حتى يعمل أيًّا كان إعداد Pages:
+#   - فرع gh-pages  (Settings → Pages → Deploy from a branch → gh-pages)
+#   - GitHub Actions (Settings → Pages → Source: GitHub Actions)
 name: Publish site
 
 on:
@@ -10,7 +12,7 @@ on:
   workflow_call:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -48,9 +50,21 @@ jobs:
           touch site/.nojekyll
           du -sh site; find site -type f | wc -l
 
+      - name: Publish to the gh-pages branch
+        run: |
+          cd site
+          git init -q --object-format=sha256 -b gh-pages   # this repository uses SHA-256 object IDs
+          git config user.name "wathiq-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Site $(date -u +%F)"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages
+          rm -rf .git
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
       - id: deploy
         uses: actions/deploy-pages@v4
+        continue-on-error: true   # fails until Pages is set to "GitHub Actions"; the gh-pages branch covers the other setting
