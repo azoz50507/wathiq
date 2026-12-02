@@ -35,7 +35,9 @@ jobs:
 
       - name: Download OpenStreetMap (GCC states, Geofabrik)
         run: |
-          curl -fsSL --retry 4 --retry-delay 15 -o gcc.osm.pbf https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf
+          curl -fsSL --retry 4 --retry-delay 15 --max-time 2400 -o gcc.osm.pbf \
+            -w 'downloaded %{size_download} bytes in %{time_total}s\n' \
+            https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf
           ls -la gcc.osm.pbf
 
       - name: Cut Riyadh
