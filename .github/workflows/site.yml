@@ -1,7 +1,5 @@
-# نشر تطبيق واثق على GitHub Pages: النسخة الجاهزة (app/) + آخر بيانات خريطة (فرع data).
-# يُنشر بطريقتين حتى يعمل أيًّا كان إعداد Pages:
-#   - فرع gh-pages  (Settings → Pages → Deploy from a branch → gh-pages)
-#   - GitHub Actions (Settings → Pages → Source: GitHub Actions)
+# نشر تطبيق واثق على GitHub Pages: النسخة الجاهزة (app/) + آخر بيانات خريطة (فرع data)
+# تُجمع في فرع gh-pages، وGitHub Pages يقدّمه على https://azoz50507.github.io/wathiq/
 name: Publish site
 
 on:
@@ -13,8 +11,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -24,9 +20,6 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -60,11 +53,3 @@ jobs:
           git commit -q -m "Site $(date -u +%F)"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages
           rm -rf .git
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-
-      - id: deploy
-        uses: actions/deploy-pages@v4
-        continue-on-error: true   # fails until Pages is set to "GitHub Actions"; the gh-pages branch covers the other setting

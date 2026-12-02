@@ -50,6 +50,11 @@ jobs:
 
       - name: Build map data
         run: |
+          if [ ! -s overture-riyadh.json ]; then
+            # Overture unreachable this week: reuse the extract saved with the previous data (never publish less)
+            git clone -q --depth 1 --branch data "https://github.com/${{ github.repository }}.git" prev 2>/dev/null \
+              && cp prev/src/overture-riyadh.json . 2>/dev/null && echo "using the previous Overture extract" || echo "no Overture extract"
+          fi
           OSM_DATE=$(osmium fileinfo -g header.option.osmosis_replication_timestamp gcc.osm.pbf || true)
           echo "OpenStreetMap data: $OSM_DATE"
           python3 pipeline/build_city.py riyadh.osm.pbf out/geo/riyadh --city riyadh --osm-date "$OSM_DATE" --overture overture-riyadh.json
@@ -73,5 +78,3 @@ jobs:
     uses: ./.github/workflows/site.yml
     permissions:
       contents: write
-      pages: write
-      id-token: write

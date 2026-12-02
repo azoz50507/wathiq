@@ -1,7 +1,7 @@
-/* Wathiq service worker mx6c0uaj */
-const CACHE = 'wathiq-mx6c0uaj';
+/* Wathiq service worker mx6cdz4y */
+const CACHE = 'wathiq-mx6cdz4y';
 const RUNTIME = 'wathiq-runtime';
-const PRECACHE = ["./","./assets/index-YGkNd_f4.js","./assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","./assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","./assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","./assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","./assets/ibm-plex-sans-arabic-latin-400-normal-Bo5KPYvw.woff2","./assets/ibm-plex-sans-arabic-latin-500-normal-Cd6jVIg7.woff2","./assets/ibm-plex-sans-arabic-latin-600-normal-KrqB56Mw.woff2","./assets/ibm-plex-sans-arabic-latin-700-normal-BzSf6GNr.woff2","./assets/index-DYz_bTA0.css","./assets/nearby.worker-DHiv12Mz.js","./manifest.webmanifest","./icons/icon-192.png","./icons/icon-512.png","./geo/index.json","./geo/city-3.json"];
+const PRECACHE = ["./","./assets/index-Dcl-iTaK.js","./assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","./assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","./assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","./assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","./assets/ibm-plex-sans-arabic-latin-400-normal-Bo5KPYvw.woff2","./assets/ibm-plex-sans-arabic-latin-500-normal-Cd6jVIg7.woff2","./assets/ibm-plex-sans-arabic-latin-600-normal-KrqB56Mw.woff2","./assets/ibm-plex-sans-arabic-latin-700-normal-BzSf6GNr.woff2","./assets/index-DYz_bTA0.css","./assets/nearby.worker-DHiv12Mz.js","./manifest.webmanifest","./icons/icon-192.png","./icons/icon-512.png","./geo/index.json","./geo/city-3.json"];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
 });

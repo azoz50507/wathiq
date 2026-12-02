@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -64,15 +65,19 @@ def main() -> None:
     ap.add_argument("--city", default="riyadh")
     ap.add_argument("--out", required=True)
     ap.add_argument("--min-confidence", type=float, default=0.62)
+    ap.add_argument("--src", help="local parquet file/glob instead of the latest S3 release (for tests)")
     args = ap.parse_args()
     with open(os.path.join(HERE, "cities.json"), encoding="utf-8") as f:
         cfg = json.load(f)[args.city]
     x0, y0, x1, y1 = cfg["bbox"]
     t0 = time.time()
     con = duckdb.connect()
-    con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
-    rel = latest_release(con)
-    src = f"s3://overturemaps-us-west-2/release/{rel}/theme=places/type=place/*"
+    if args.src:
+        rel, src = "local", args.src
+    else:
+        con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
+        rel = latest_release(con)
+        src = f"s3://overturemaps-us-west-2/release/{rel}/theme=places/type=place/*"
     cols = {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{src}') LIMIT 0").fetchall()}
     # Classify on the PRIMARY category (and its parents) only: alternates are noisy
     # (an ATM listing «pharmacy» as an alternate would otherwise become a pharmacy).
@@ -87,11 +92,11 @@ def main() -> None:
         cat_expr.append("[basic_category]")
     cats_sql = " , ".join(cat_expr) if cat_expr else "[]"
     alts_sql = " , ".join(alt_expr) if alt_expr else "[]"
-    ds_sql = "list_transform(sources, s -> s.dataset)" if "sources" in cols else "[]"
+    ds_sql = "[x.dataset FOR x IN sources]" if "sources" in cols else "[]"   # list comprehension: stable across DuckDB versions
     status = "AND coalesce(operating_status, 'open') = 'open'" if "operating_status" in cols else ""
     q = f"""
-      SELECT id, names.primary AS name, names.common AS common, brand.names.primary AS brand, confidence,
-             (bbox.ymin + bbox.ymax) / 2 AS lat, (bbox.xmin + bbox.xmax) / 2 AS lng,
+      SELECT id, names.primary AS name, names.common AS common, brand.names.primary AS brand, CAST(confidence AS DOUBLE) AS confidence,
+             CAST((bbox.ymin + bbox.ymax) / 2 AS DOUBLE) AS lat, CAST((bbox.xmin + bbox.xmax) / 2 AS DOUBLE) AS lng,
              flatten([{cats_sql}]) AS cats, flatten([{alts_sql}]) AS alts, {ds_sql} AS ds
       FROM read_parquet('{src}', hive_partitioning = 1)
       WHERE bbox.xmin BETWEEN {x0} AND {x1} AND bbox.ymin BETWEEN {y0} AND {y1}
@@ -121,7 +126,9 @@ def main() -> None:
             continue
         if cat not in ("mosque", "school", "kindergarten", "park", "hospital"):
             commercial.append([round(lat, 6), round(lng, 6)])
-        out.append({"id": f"o{pid[:16]}", "cat": cat, "ar": ar, "en": en, "brand": brand, "lat": round(lat, 6), "lng": round(lng, 6),
+        # id: short, collision-safe and stable across runs (a prefix of the Overture id is not unique)
+        out.append({"id": "o" + hashlib.blake2b(pid.encode(), digest_size=8).hexdigest(), "cat": cat, "ar": ar, "en": en, "brand": brand,
+                    "lat": round(lat, 6), "lng": round(lng, 6),
                     "conf": round(conf or 0, 2), "prim": sorted(tokens)[:4], "ds": sorted(set(ds or []))})
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump({"release": rel, "places": out, "commercial": commercial}, f, ensure_ascii=False)

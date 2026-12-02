@@ -749,15 +749,23 @@ def build(pbf: str, out: str, cfg: dict, osm_date: str | None = None, overture: 
     pois.sort(key=lambda p: (-p["area"], p.get("src") == "ov"))   # OpenStreetMap wins over Overture on duplicates
     dedup_grid = Grid(0.002)
     kept = []
+
+    def norm(s):
+        return re.sub(r"\s+|^ال", "", (s or "").translate(str.maketrans("أإآةى", "ااايه"))).lower()
+
     for p in pois:
         dup = False
-        for (la, ln, q) in dedup_grid.near(p["lat"], p["lng"], 1):
+        for (la, ln, q) in dedup_grid.near(p["lat"], p["lng"], 2):
             if q["cat"] != p["cat"]:
                 continue
             d = hav(la, ln, p["lat"], p["lng"])
             big = p["cat"] in ("mall", "hospital", "university", "metro", "park")
-            if d < (150 if big else 70) and (big or p["cat"] not in ("mosque", "school", "bus", "fuel") or
-                                               (q["ar"] or q["en"]) == (p["ar"] or p["en"]) or not (p["ar"] or p["en"])):
+            pn, qn = norm(p["ar"] or p["en"]), norm(q["ar"] or q["en"])
+            # the same named shop from two sources can sit 100–200 m apart (Overture points are rough)
+            same = bool(pn) and pn == qn and p["cat"] not in ("mosque", "bus", "fuel", "bank")
+            limit = 250 if same else (150 if big else 70)
+            if d < limit and (big or same or p["cat"] not in ("mosque", "school", "bus", "fuel") or
+                              (q["ar"] or q["en"]) == (p["ar"] or p["en"]) or not (p["ar"] or p["en"])):
                 if not q["ar"] and p["ar"]:
                     q["ar"] = p["ar"]   # keep the Arabic name if only the duplicate had it
                 dup = True
