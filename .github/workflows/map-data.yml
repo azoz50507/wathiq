@@ -31,7 +31,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q osmium-tool
-          pip install --quiet "osmium>=4.0,<5"
+          pip install --quiet "osmium>=4.0,<5" "duckdb>=1.1"
 
       - name: Download OpenStreetMap (GCC states, Geofabrik)
         run: |
@@ -43,8 +43,17 @@ jobs:
       - name: Cut Riyadh
         run: osmium extract --strategy smart -b 46.35,24.35,47.15,25.2 gcc.osm.pbf -o riyadh.osm.pbf --overwrite && ls -la riyadh.osm.pbf
 
+      - name: Extra places from Overture Maps
+        continue-on-error: true
+        timeout-minutes: 15
+        run: python3 pipeline/overture.py --city riyadh --out overture-riyadh.json
+
       - name: Build map data
-        run: python3 pipeline/build_city.py riyadh.osm.pbf out/geo/riyadh --city riyadh && du -sh out/geo/riyadh
+        run: |
+          OSM_DATE=$(osmium fileinfo -g header.option.osmosis_replication_timestamp gcc.osm.pbf || true)
+          echo "OpenStreetMap data: $OSM_DATE"
+          python3 pipeline/build_city.py riyadh.osm.pbf out/geo/riyadh --city riyadh --osm-date "$OSM_DATE" --overture overture-riyadh.json
+          du -sh out/geo/riyadh
 
       - name: Publish to the data branch
         run: |
@@ -52,7 +61,7 @@ jobs:
           git init -q --object-format=sha256 -b data   # this repository uses SHA-256 object IDs
           git config user.name "wathiq-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          printf '# بيانات خريطة الرياض\n\nمُولّدة آليًا من OpenStreetMap بتاريخ %s.\n\nالبيانات © مساهمو OpenStreetMap — رخصة ODbL 1.0: https://www.openstreetmap.org/copyright\n' "$(date -u +%F)" > README.md
+          printf '# بيانات خريطة الرياض\n\nمُولّدة آليًا بتاريخ %s.\n\n- خريطة الطرق والأماكن © مساهمو OpenStreetMap — رخصة ODbL 1.0: https://www.openstreetmap.org/copyright\n- أماكن إضافية من Overture Maps Foundation — رخصة CDLA Permissive 2.0\n' "$(date -u +%F)" > README.md
           git add -A
           git commit -q -m "Riyadh map data $(date -u +%F)"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data

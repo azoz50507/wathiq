@@ -585,6 +585,7 @@ def notability(p: dict) -> float:
 
 HOSPITAL_NAME = re.compile(r"مستشفى|المستشفى|مدينة الملك|مدينة الأمير|المدينة الطبية|hospital|medical city", re.I)
 NOT_HOSPITAL = re.compile(r"عياد|مجمع|مستوصف|مركز صحي|أسنان|clinic|polyclinic|dental|pharmacy|صيدلي", re.I)
+HYPER_NAME = re.compile(r"هايبر|سوبر ?ماركت|ماركت|أسواق|hyper|market|supermarket|panda|carrefour|lulu|danube|othaim|tamimi", re.I)
 MALL_NAME = re.compile(r"مول|مجمع|سنتر|بلازا|غاليري|جاليري|بارك|mall|center|centre|plaza|gallery|park|avenue|front|walk", re.I)
 
 
@@ -601,8 +602,12 @@ def keep_poi(p: dict, rules: dict) -> bool:
             return True
         return bool(HOSPITAL_NAME.search(text)) or area >= 8000
     if cat == "mall":
+        text = " ".join(filter(None, [ar, p["en"]]))
+        if HYPER_NAME.search(text):
+            p["cat"] = "supermarket"   # a hypermarket tagged as a mall
+            return True
         # «Montblanc - Solitaire mall» is a shop inside a mall: real malls are big buildings
-        return area >= 12000 or (area >= 4000 and bool(MALL_NAME.search(" ".join(filter(None, [ar, p["en"]])))))
+        return area >= 12000 or (area >= 4000 and bool(MALL_NAME.search(text)))
     if cat == "university":
         return area >= 20000 or bool(tags.get("wikidata"))
     if cat == "park":
@@ -633,9 +638,32 @@ def school_info(p: dict) -> dict:
     return info
 
 
-def build(pbf: str, out: str, cfg: dict) -> None:
+def build(pbf: str, out: str, cfg: dict, osm_date: str | None = None, overture: str | None = None) -> None:
     city = City(cfg)
     city.read(pbf)
+    if osm_date:
+        city.osm_time = osm_date
+    ov_release = None
+    if overture and os.path.exists(overture):
+        with open(overture, encoding="utf-8") as f:
+            ov = json.load(f)
+        ov_release = ov.get("release")
+        n0 = len(city.pois)
+        for q in ov.get("places", []):
+            if not city.inside(q["lat"], q["lng"]):
+                continue
+            ar = q.get("ar")
+            if ar:
+                ar = arabic_part(ar)
+            if not ar:
+                for k in (q.get("brand"), q.get("en")):
+                    if k and k.strip().lower() in BRANDS:
+                        ar = BRANDS[k.strip().lower()]
+                        break
+            city.pois.append({"id": q["id"], "cat": q["cat"], "ar": ar, "en": q.get("en"), "lat": q["lat"], "lng": q["lng"], "area": 0.0,
+                              "tags": {"brand": q.get("brand")} if q.get("brand") else {}, "src": "ov"})
+        city.commercial.extend((la, ln) for la, ln in ov.get("commercial", []) if city.inside(la, ln))
+        print(f"overture {ov_release}: +{len(city.pois) - n0:,} places, +{len(ov.get('commercial', [])):,} commercial points", file=sys.stderr)
     cell = cfg["cell"]
     rules = load_json(os.path.join("overrides", f"{cfg['id']}.json"), {})
     proj = city.proj
@@ -683,16 +711,22 @@ def build(pbf: str, out: str, cfg: dict) -> None:
     # ---- points of interest
     pois = [p for p in city.pois if keep_poi(p, rules)]
     # de-duplicate (same place mapped as a point and as a building)
-    pois.sort(key=lambda p: -p["area"])
+    pois.sort(key=lambda p: (-p["area"], p.get("src") == "ov"))   # OpenStreetMap wins over Overture on duplicates
     dedup_grid = Grid(0.002)
     kept = []
     for p in pois:
         dup = False
         for (la, ln, q) in dedup_grid.near(p["lat"], p["lng"], 1):
-            if q["cat"] == p["cat"] and hav(la, ln, p["lat"], p["lng"]) < (150 if p["cat"] in ("mall", "hospital", "university", "metro") else 40):
-                if (q["ar"] or q["en"]) == (p["ar"] or p["en"]) or not (p["ar"] or p["en"]) or p["cat"] in ("metro",):
-                    dup = True
-                    break
+            if q["cat"] != p["cat"]:
+                continue
+            d = hav(la, ln, p["lat"], p["lng"])
+            big = p["cat"] in ("mall", "hospital", "university", "metro", "park")
+            if d < (150 if big else 70) and (big or p["cat"] not in ("mosque", "school", "bus", "fuel") or
+                                               (q["ar"] or q["en"]) == (p["ar"] or p["en"]) or not (p["ar"] or p["en"])):
+                if not q["ar"] and p["ar"]:
+                    q["ar"] = p["ar"]   # keep the Arabic name if only the duplicate had it
+                dup = True
+                break
         if not dup:
             dedup_grid.add(p["lat"], p["lng"], p)
             kept.append(p)
@@ -753,28 +787,51 @@ def build(pbf: str, out: str, cfg: dict) -> None:
     for (la, ln) in city.commercial:
         com_grid.add(la, ln, 1)
     street_shops: dict[int, int] = {}
+    groups: dict[tuple[str, tuple[int, int]], list] = defaultdict(lambda: [0, 0.0, []])   # (name, cell) → [shops, metres, way ids]
     for w in city.draw_ways:
         if w["kind"] != "road" or not w.get("ar") or not (5 <= w["cls"] <= 13):
             continue
         nodes = w["nodes"]
         xy = [proj.xy(la, ln) for _, la, ln in nodes]
-        length = sum(math.hypot(xy[i][0] - xy[i - 1][0], xy[i][1] - xy[i - 1][1]) for i in range(1, len(xy)))
-        if length < 60:
+        seg = [math.hypot(xy[i][0] - xy[i - 1][0], xy[i][1] - xy[i - 1][1]) for i in range(1, len(xy))]
+        length = sum(seg)
+        if length < 40:
             continue
+        reach = 60 if w["cls"] <= 8 else 40          # wide boulevards have service lanes before the shop fronts
+        # points every ~70 m along the street
+        samples = [(nodes[0][1], nodes[0][2])]
+        for i, L in enumerate(seg):
+            k = int(L // 70)
+            for j in range(1, k + 1):
+                t = j * 70 / L
+                samples.append((nodes[i][1] + (nodes[i + 1][1] - nodes[i][1]) * t, nodes[i][2] + (nodes[i + 1][2] - nodes[i][2]) * t))
+            samples.append((nodes[i + 1][1], nodes[i + 1][2]))
         seen = set()
         count = 0
-        for (_, la, ln) in nodes[:: max(1, len(nodes) // 40)] + [nodes[-1]]:
+        for (la, ln) in samples:
             for (pla, pln, _) in com_grid.near(la, ln, 1):
                 key = (round(pla, 6), round(pln, 6))
                 if key in seen:
                     continue
                 px, py = proj.xy(pla, pln)
                 d = min(seg_dist_m(px, py, xy[i][0], xy[i][1], xy[i + 1][0], xy[i + 1][1]) for i in range(len(xy) - 1))
-                if d <= 35:
+                if d <= reach:
                     seen.add(key)
                     count += 1
-        if count >= 6 and count / (length / 1000) >= 12:
-            street_shops[w["id"]] = count
+        mid = nodes[len(nodes) // 2]
+        g = groups[(w["ar"], cell_of(mid[1], mid[2], cell))]
+        g[0] += count
+        g[1] += length
+        g[2].append((w["id"], count, length))
+    for (name, _), (shops, metres, ways) in groups.items():
+        # a stretch of street (inside one map cell) with shops all along it
+        if shops >= 8 and shops / max(metres / 1000, 0.25) >= 10:
+            for (wid, c, _) in ways:
+                street_shops[wid] = max(c, shops)
+        else:
+            for (wid, c, L) in ways:
+                if c >= 6 and c / (L / 1000) >= 12:
+                    street_shops[wid] = c
 
     # ---- map drawing tiles
     draw_cells: dict[tuple[int, int], dict] = defaultdict(lambda: {"r": [], "a": [], "names": []})
@@ -855,7 +912,8 @@ def build(pbf: str, out: str, cfg: dict) -> None:
         "osm": city.osm_time, "built": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "graphCells": sorted(graph_cells), "mapCells": sorted(map_cells), "counts": counts,
         "streets": {"commercial": len(street_shops)},
-        "attribution": "© مساهمو OpenStreetMap — ODbL",
+        "attribution": "© مساهمو OpenStreetMap — ODbL" + (" · Overture Maps — CDLA Permissive 2.0" if ov_release else ""),
+        "overture": ov_release,
     }
     write_json(os.path.join(out, "meta.json"), meta)
     print(json.dumps({"counts": counts, "commercialStreets": len(street_shops), "graphCells": len(graph_cells),
@@ -874,11 +932,13 @@ def main() -> None:
     ap.add_argument("pbf")
     ap.add_argument("out")
     ap.add_argument("--city", default="riyadh")
+    ap.add_argument("--osm-date", default=None, help="date of the OpenStreetMap data (from the source file header)")
+    ap.add_argument("--overture", default=None, help="extra places from overture.py (JSON)")
     args = ap.parse_args()
     cities = load_json("cities.json", {})
     if args.city not in cities:
         sys.exit(f"unknown city {args.city}; known: {', '.join(cities)}")
-    build(args.pbf, args.out, cities[args.city])
+    build(args.pbf, args.out, cities[args.city], args.osm_date, args.overture)
 
 
 if __name__ == "__main__":
