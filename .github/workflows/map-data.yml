@@ -21,9 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -47,7 +47,7 @@ jobs:
       - name: Publish to the data branch
         run: |
           cd out
-          git init -q -b data
+          git init -q --object-format=sha256 -b data   # this repository uses SHA-256 object IDs
           git config user.name "wathiq-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           printf '# بيانات خريطة الرياض\n\nمُولّدة آليًا من OpenStreetMap بتاريخ %s.\n\nالبيانات © مساهمو OpenStreetMap — رخصة ODbL 1.0: https://www.openstreetmap.org/copyright\n' "$(date -u +%F)" > README.md
@@ -59,4 +59,6 @@ jobs:
     needs: build
     uses: ./.github/workflows/site.yml
     permissions:
-      contents: write
+      contents: read
+      pages: write
+      id-token: write
