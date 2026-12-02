@@ -590,9 +590,35 @@ def notability(p: dict) -> float:
     return round(s, 3)
 
 
-SCHOOL_WORD = re.compile(r"مدرس|مدارس|ابتدائ|متوسط|ثانوي|روضة|رياض الأطفال|حضان|أكاديمي|اكاديمي|معهد|school|academy|nursery|kindergarten|kg", re.I)
-HOSPITAL_NAME = re.compile(r"مستشفى|المستشفى|مدينة الملك|مدينة الأمير|المدينة الطبية|hospital|medical city", re.I)
-NOT_HOSPITAL = re.compile(r"عياد|مجمع|مستوصف|مركز صحي|أسنان|clinic|polyclinic|dental|pharmacy|صيدلي", re.I)
+# Overture places must carry a name that agrees with their category (or a known chain): its sources
+# file embassies, doughnut shops and oud stores as «pharmacy» often enough to matter.
+OV_NAME_FITS = {
+    "pharmacy": r"صيدل|pharm|دواء|نهدي|nahdi|وايت|whites|بوتس|boots|المتحدة|united",
+    "bakery": r"مخبز|مخابز|خبز|خباز|فرن|أفران|افران|تنور|فطير|فطائر|معجنات|منؤشة|مناقيش|صامولي|bake|bread|paul|بول|الحطب|hatab",
+    "grocery": r"بقال|تموين|ماركت|market|mart\b|grocery|meat|أسواق|اسواق|خضار|خضروات|فواكه|ملحم|لحوم|مخضر|"
+               r"الدانوب|danube|التميمي|tamimi|بنده|panda|العثيم|othaim|كارفور|carrefour|لولو|lulu|نستو|nesto|المزرعة|farm|بن داود|dawood|السدحان",
+    "bank": r"بنك|مصرف|صراف|atm|bank|الراجحي|rajhi|الأهلي|الاهلي|snb|alahli|الإنماء|الانماء|alinma|البلاد|albilad|ساب|sabb|\bsab\b|الفرنسي|fransi|الجزيرة|الجزيره|jazira|riyad|\banb\b|العربي الوطني",
+    "fuel": r"محطة|محطه|بنزين|وقود|petrol|fuel|gas station|الدريس|aldrees|ساسكو|sasco|نفط|naft|بترومين|petromin|المحروقات",
+    "school": r"مدرس|مدارس|ابتدائ|متوسط|ثانوي|روضة|حضان|أكاديمي|اكاديمي|معهد|school|schule|école|ecole|sekolah|academy",
+    "kindergarten": r"روضة|روضات|حضان|رياض الأطفال|رياض اطفال|nursery|kindergarten|\bkg\b|day ?care|montessori|pre-?school",
+    "park": r"حديقة|حديقه|منتز|متنز|ممشى|ممشي|park|garden|walk",
+    "hospital": r"مستشفى|مستشفي|مدينة الملك|مدينة الأمير|المدينة الطبية|مدينة طبية|hospital|medical city|عياد|مستوصف|مجمع|مركز|طبي|صحي|clinic|polyclinic|dental|أسنان",
+    "clinic": r"عياد|مستوصف|مجمع|مركز|طبي|صحي|أسنان|اسنان|clinic|polyclinic|medical|dental|health",
+}
+OV_NAME_FITS = {k: re.compile(v, re.I) for k, v in OV_NAME_FITS.items()}
+
+SCHOOL_WORD = re.compile(r"مدرس|مدارس|ابتدائ|متوسط|ثانوي|روضة|روضات|رياض الأطفال|حضان|أكاديمي|اكاديمي|معهد|school|schule|école|ecole|academy|nursery|kindergarten|\bkg\b|day ?care|montessori", re.I)
+PART_OF = re.compile(r"^\s*(بوابة|بوابه|مبنى|مبني|موقف|مواقف|مدخل|برج|gate|building|parking|entrance)\b", re.I)
+GENERIC_AR = {"مستشفى", "مستشفي", "صيدلية", "صيدليه", "مدرسة", "مدرسه", "مخبز", "بقالة", "بقاله", "حديقة", "حديقه", "روضة", "عيادة", "بنك", "صراف", "محطة", "محطة وقود"}
+VET = re.compile(r"بيطر|veterinar|\bvet\b|animal|حيوان|pet ?(clinic|care|hospital)", re.I)
+
+
+def named_any(p: dict) -> bool:
+    return bool(p["ar"] or p["en"] or p.get("named"))
+
+
+HOSPITAL_NAME = re.compile(r"مستشفى|مستشفي|المستشفى|مدينة الملك|مدينة الأمير|المدينة الطبية|hospital|medical city", re.I)
+NOT_HOSPITAL = re.compile(r"عياد|مجمع|مستوصف|مركز|طبي|صحي|أسنان|اسنان|clinic|polyclinic|medical|dental|pharmacy|صيدلي", re.I)
 SUPER_CHAIN = re.compile(r"الدانوب|danube|التميمي|tamimi|بنده|هايبر بنده|panda|كارفور|carrefour|لولو|lulu|العثيم(?! ?(اكسبرس|إكسبرس|express))|othaim(?! ?express)|"
                          r"نستو|nesto|أسواق المزرعة|اسواق المزرعة|farm superstore|بن داود|bin ?dawood|مانويل|manuel|الراية|al ?raya|السدحان|sadhan", re.I)
 HYPER_NAME = re.compile(r"هايبر|سوبر ?ماركت|ماركت|أسواق|hyper|market|supermarket|panda|carrefour|lulu|danube|othaim|tamimi", re.I)
@@ -605,12 +631,26 @@ def keep_poi(p: dict, rules: dict) -> bool:
         return False
     if p["id"] in rules.get("notable", []):
         return True
+    if p.get("src") == "ov":
+        fits = OV_NAME_FITS.get(cat)
+        text = " ".join(filter(None, [ar, p.get("named"), tags.get("brand")]))
+        if fits is not None and not fits.search(text):
+            return False
+        # a gate, building or car park of a place is not the place; a bare «مستشفى» names nothing
+        if PART_OF.search(text) or (ar and ar.strip() in GENERIC_AR):
+            return False
+    if cat in ("hospital", "clinic"):
+        text = " ".join(filter(None, [ar, p["en"], tags.get("name"), p.get("named")]))
+        if VET.search(text):
+            return False
     if cat == "hospital":
         text = " ".join(filter(None, [ar, p["en"], tags.get("name")]))
+        if HOSPITAL_NAME.search(text):
+            return True
         if NOT_HOSPITAL.search(text) and area < 20000:
             p["cat"] = "clinic"
-            return True
-        return bool(HOSPITAL_NAME.search(text)) or area >= 8000
+            return named_any(p)
+        return area >= 8000
     if cat == "mall":
         text = " ".join(filter(None, [ar, p["en"]]))
         if HYPER_NAME.search(text):
@@ -631,7 +671,7 @@ def keep_poi(p: dict, rules: dict) -> bool:
         if p.get("src") == "ov":
             # Overture schools come partly from social-media pages: demand a school word and good confidence
             text = " ".join(filter(None, [ar, p.get("named")]))
-            if not SCHOOL_WORD.search(text) or p.get("conf", 0) < 0.8:
+            if not SCHOOL_WORD.search(text) or p.get("conf", 0) < 0.75:
                 return False
         return named
     if cat in ("supermarket", "pharmacy", "clinic", "bakery", "bank"):
