@@ -1,0 +1,62 @@
+# بيانات خريطة الرياض: تنزيل OpenStreetMap وتجهيزها كل أسبوع (مجانًا) ثم نشرها في فرع data.
+name: Riyadh map data
+
+on:
+  schedule:
+    - cron: '17 0 * * 5'   # كل جمعة 03:17 بتوقيت الرياض
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['pipeline/**', '.github/workflows/map-data.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: map-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q osmium-tool
+          pip install --quiet "osmium>=4.0,<5"
+
+      - name: Download OpenStreetMap (GCC states, Geofabrik)
+        run: |
+          curl -fsSL --retry 4 --retry-delay 15 -o gcc.osm.pbf https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf
+          ls -la gcc.osm.pbf
+
+      - name: Cut Riyadh
+        run: osmium extract --strategy smart -b 46.35,24.35,47.15,25.2 gcc.osm.pbf -o riyadh.osm.pbf --overwrite && ls -la riyadh.osm.pbf
+
+      - name: Build map data
+        run: python3 pipeline/build_city.py riyadh.osm.pbf out/geo/riyadh --city riyadh && du -sh out/geo/riyadh
+
+      - name: Publish to the data branch
+        run: |
+          cd out
+          git init -q -b data
+          git config user.name "wathiq-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          printf '# بيانات خريطة الرياض\n\nمُولّدة آليًا من OpenStreetMap بتاريخ %s.\n\nالبيانات © مساهمو OpenStreetMap — رخصة ODbL 1.0: https://www.openstreetmap.org/copyright\n' "$(date -u +%F)" > README.md
+          git add -A
+          git commit -q -m "Riyadh map data $(date -u +%F)"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data
+
+  site:
+    needs: build
+    uses: ./.github/workflows/site.yml
+    permissions:
+      contents: write

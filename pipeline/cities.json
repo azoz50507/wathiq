@@ -1,0 +1,11 @@
+{
+  "riyadh": {
+    "id": "riyadh", "ar": "الرياض", "en": "Riyadh",
+    "bbox": [46.35, 24.35, 47.15, 25.2], "cell": 0.05,
+    "airport": { "id": "ruh", "ar": "مطار الملك خالد الدولي", "en": "King Khalid International Airport", "lat": 24.9576, "lng": 46.6988 }
+  },
+  "test": {
+    "id": "test", "ar": "مدينة تجريبية", "en": "Test",
+    "bbox": [1.4, 42.42, 1.79, 42.66], "cell": 0.05
+  }
+}

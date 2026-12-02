@@ -1,0 +1,53 @@
+# نشر تطبيق واثق على GitHub Pages: النسخة الجاهزة (app/) + آخر بيانات خريطة (فرع data).
+name: Publish site
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/site.yml']
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: site
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+
+      - name: Latest map data
+        run: |
+          if git ls-remote --exit-code --heads "https://github.com/${{ github.repository }}.git" data >/dev/null; then
+            git clone --depth 1 --branch data "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data
+          else
+            mkdir -p data/geo
+          fi
+
+      - name: Assemble
+        run: |
+          mkdir -p site
+          cp -r main/app/. site/
+          mkdir -p site/geo
+          if [ -d data/geo/riyadh ]; then cp -r data/geo/riyadh site/geo/riyadh; fi
+          touch site/.nojekyll
+          du -sh site
+
+      - name: Publish to gh-pages
+        run: |
+          cd site
+          git init -q -b gh-pages
+          git config user.name "wathiq-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Publish $(date -u +%F)"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages
