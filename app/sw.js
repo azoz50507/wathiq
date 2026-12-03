@@ -1,7 +1,7 @@
-/* Wathiq service worker mx6d8wma */
-const CACHE = 'wathiq-mx6d8wma';
+/* Wathiq service worker mx7zdibn */
+const CACHE = 'wathiq-mx7zdibn';
 const RUNTIME = 'wathiq-runtime';
-const PRECACHE = ["./","./assets/index-CtC8Kfcg.js","./assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","./assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","./assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","./assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","./assets/ibm-plex-sans-arabic-latin-400-normal-Bo5KPYvw.woff2","./assets/ibm-plex-sans-arabic-latin-500-normal-Cd6jVIg7.woff2","./assets/ibm-plex-sans-arabic-latin-600-normal-KrqB56Mw.woff2","./assets/ibm-plex-sans-arabic-latin-700-normal-BzSf6GNr.woff2","./assets/index-DYz_bTA0.css","./assets/nearby.worker-DGet7m-F.js","./manifest.webmanifest","./icons/icon-192.png","./icons/icon-512.png","./geo/index.json","./geo/city-3.json"];
+const PRECACHE = ["./","./assets/index-gFJ412DQ.js","./assets/PlanEditor-C3wwOWjQ.js","./assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","./assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","./assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","./assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","./assets/ibm-plex-sans-arabic-latin-400-normal-Bo5KPYvw.woff2","./assets/ibm-plex-sans-arabic-latin-500-normal-Cd6jVIg7.woff2","./assets/ibm-plex-sans-arabic-latin-600-normal-KrqB56Mw.woff2","./assets/ibm-plex-sans-arabic-latin-700-normal-BzSf6GNr.woff2","./assets/index-kPaNrha4.css","./assets/nearby.worker-YfkRQowF.js","./manifest.webmanifest","./icons/icon-192.png","./icons/icon-512.png","./geo/index.json","./geo/city-3.json"];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
 });
