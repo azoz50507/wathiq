@@ -1,7 +1,0 @@
-{
-  "name": "wathiq-server",
-  "private": true,
-  "description": "Wathiq server bundle for Cloudflare Workers + D1",
-  "scripts": { "deploy": "wrangler deploy", "dev": "wrangler dev --local" },
-  "devDependencies": { "wrangler": "4.171.0" }
-}
